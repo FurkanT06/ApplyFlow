@@ -1,3 +1,5 @@
+import Discovery from './Discovery'
+import TrackerTools from './TrackerTools'
 import Auth from './Auth'
 import { getToken, logoutUser } from './api'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -5,6 +7,7 @@ import './App.css'
 import {
   STATUSES,
   createApplication,
+  editApplication,
   deleteApplication,
   listApplications,
   updateApplicationStatus,
@@ -40,20 +43,39 @@ function logoClass(company: string) {
   return letter ? `logo-${letter}` : ''
 }
 
-const emptyForm = { company: '', role: '', location: '' }
+function daysLeft(value: string) {
+  const now = new Date()
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  return Math.round((Date.parse(value) - today) / 86400000)
+}
+
+function deadlineLabel(value: string) {
+  const days = daysLeft(value)
+  if (days < 0) return 'Passed · ' + formatDate(value)
+  if (days === 0) return 'Today'
+  if (days === 1) return 'Tomorrow'
+  if (days <= 7) return days + ' days left'
+  return formatDate(value)
+}
+
+const emptyForm = { company: '', role: '', location: '', source_url: '', deadline: '',
+  status: 'Interested' as ApplicationStatus }
 
 function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(getToken()))
+  const [signedIn, setSignedIn] = useState(() => Boolean(getToken()))
+  useEffect(() => {
+    const reset = () => setSignedIn(false)
+    window.addEventListener('applyflow:expired', reset)
+    return () => window.removeEventListener('applyflow:expired', reset)
+  }, [])
+  if (!signedIn) return <Auth onLogin={() => setSignedIn(true)} />
+  return <Workspace onLogout={() => { logoutUser(); setSignedIn(false) }} />
+}
 
-  function handleLogout() {
-    logoutUser()
-    setIsAuthenticated(false)
-    setApplications([])
-    setError('')
-    setShowForm(false)
-    setForm(emptyForm)
-  }
-
+function Workspace({ onLogout }: { onLogout: () => void }) {
+  const [editing, setEditing] = useState<number | null>(null)
+  const [formError, setFormError] = useState('')
+  const [byDeadline, setByDeadline] = useState(false)
   const [applications, setApplications] = useState<Application[]>([])
   const [loading, setLoading] = useState(true)
   const [connection, setConnection] = useState<Connection>('connecting')
@@ -67,35 +89,35 @@ function App() {
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
 
-  const greeting = useMemo(getGreeting, [])
+  const greeting = getGreeting()
 
   // Fetch applications from the FastAPI backend.
-  const loadApplications = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true)
-    setConnection('connecting')
-    try {
-      const data = await listApplications(signal)
+  const loadApplications = useCallback((signal?: AbortSignal) => {
+    return listApplications(signal).then(data => {
+      if (signal?.aborted) return
       setApplications(data)
       setConnection('online')
       setError('')
-    } catch (err) {
+    }).catch(() => {
       if (signal?.aborted) return
-      console.error('Failed to load applications:', err)
       setConnection('offline')
-      setError(
-        'Could not connect to the API. Check that the backend is running.',
-      )
-    } finally {
+      setError('Could not load applications. Check the server connection.')
+    }).finally(() => {
       if (!signal?.aborted) setLoading(false)
-    }
+    })
   }, [])
 
+  async function refresh() {
+    setLoading(true)
+    setConnection('connecting')
+    await loadApplications()
+  }
+
   useEffect(() => {
-    if (!isAuthenticated) return
     const controller = new AbortController()
     void loadApplications(controller.signal)
     return () => controller.abort()
-  }, [loadApplications, isAuthenticated])
+  }, [loadApplications])
 
   // Highlight the sidebar link for the section currently in view.
   useEffect(() => {
@@ -114,7 +136,7 @@ function App() {
   // Search and filter applications.
   const filteredApplications = useMemo(() => {
     const query = search.trim().toLowerCase()
-    return applications.filter((application) => {
+    const results = applications.filter((application) => {
       const matchesSearch =
         `${application.company} ${application.role} ${application.location}`
           .toLowerCase()
@@ -124,7 +146,11 @@ function App() {
         matchesSearch && (filter === 'All' || application.status === filter)
       )
     })
-  }, [applications, search, filter])
+    if (byDeadline) {
+      results.sort((a, b) => (a.deadline || '9999-12-31').localeCompare(b.deadline || '9999-12-31'))
+    }
+    return results
+  }, [applications, search, filter, byDeadline])
 
   // Calculate dashboard statistics.
   const counts = useMemo(() => {
@@ -137,6 +163,8 @@ function App() {
       inProgress: applied + interviews,
       interviews,
       offers: count('Offer'),
+      due: applications.filter(a => a.status === 'Interested' && a.deadline &&
+        daysLeft(a.deadline) >= 0 && daysLeft(a.deadline) <= 7).length,
     }
   }, [applications])
 
@@ -185,6 +213,8 @@ function App() {
   }
 
   function closeForm() {
+    setEditing(null)
+    setFormError('')
     setShowForm(false)
     setForm(emptyForm)
   }
@@ -197,17 +227,21 @@ function App() {
 
     setSaving(true)
     try {
-      const created = await createApplication({
-        company,
-        role,
-        location: form.location.trim() || undefined,
-      })
-      setApplications((current) => [created, ...current])
+      const data = {
+        company, role, status: form.status,
+        location: form.location.trim() || 'Not specified',
+        deadline: form.deadline || null,
+        source_url: form.source_url.trim() || null,
+      }
+      const saved = editing === null ? await createApplication(data) : await editApplication(editing, data)
+      setApplications(current => editing === null ? [saved, ...current]
+        : current.map(entry => entry.id === editing ? saved : entry))
+      setSearch('')
+      setFilter('All')
       setError('')
       closeForm()
     } catch (err) {
-      console.error('Failed to add application:', err)
-      setError('Could not save the application. Please try again.')
+      setFormError(err instanceof Error ? err.message : 'Could not save the application.')
     } finally {
       setSaving(false)
     }
@@ -220,9 +254,6 @@ function App() {
         ? 'API offline'
         : 'Connecting...'
 
-  if (!isAuthenticated) {
-    return <Auth onLogin={() => setIsAuthenticated(true)} />
-  }
 
   return (
     <div className="app-shell">
@@ -264,11 +295,11 @@ function App() {
             <div className="avatar">F</div>
             <div className="profile-copy">
               <strong>My workspace</strong>
-              <span>Free plan</span>
+              <span>Private tracker</span>
             </div>
             <button
               type="button"
-              onClick={handleLogout}
+              onClick={onLogout}
               aria-label="Log out"
               title="Log out"
               style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'inherit' }}
@@ -287,7 +318,7 @@ function App() {
           <div className="topbar-right">
             <span className={`live-dot ${connection}`} />
             {connectionLabel}
-            <div className="top-avatar">F</div>
+            <button className="mobile-logout secondary-button" onClick={onLogout}>Log out</button>
           </div>
         </header>
 
@@ -298,7 +329,8 @@ function App() {
               {greeting} <span className="wave">✳</span>
             </h1>
             <p className="page-subtitle">
-              Every application gets you one step closer. Here's your progress.
+              {counts.due === 1 ? 'One saved job closes within 7 days.' :
+                counts.due + ' saved jobs close within 7 days.'}
             </p>
           </div>
 
@@ -313,7 +345,7 @@ function App() {
         <section className="stats-grid" aria-label="Application statistics">
           <article className="stat-card">
             <div className="stat-top">
-              <span>Total applications</span>
+              <span>Tracked jobs</span>
               <span className="stat-icon purple">▤</span>
             </div>
             <div className="stat-number">{counts.total}</div>
@@ -350,6 +382,13 @@ function App() {
           </article>
         </section>
 
+        <Discovery onSave={job => {
+          setForm({ ...emptyForm, company: job.company, role: job.role,
+            location: job.location, source_url: job.source_url || '' })
+          setShowForm(true)
+        }} />
+        <TrackerTools records={applications} refresh={refresh} />
+
         <section className="applications-panel" id="applications">
           {loading && <p className="api-message">Loading applications...</p>}
 
@@ -359,7 +398,7 @@ function App() {
               {connection === 'offline' && (
                 <button
                   className="retry-button"
-                  onClick={() => void loadApplications()}
+                  onClick={() => void refresh()}
                 >
                   Retry
                 </button>
@@ -370,7 +409,7 @@ function App() {
           <div className="panel-heading">
             <div>
               <h2>Your applications</h2>
-              <p>Keep track of every opportunity in one place.</p>
+              <p>Choose a stage or sort by deadline.</p>
             </div>
             <span className="application-count">
               {filteredApplications.length} records
@@ -411,6 +450,11 @@ function App() {
                   <th>COMPANY & ROLE</th>
                   <th>LOCATION</th>
                   <th>STATUS</th>
+                  <th aria-sort={byDeadline ? 'ascending' : 'none'}>
+                    <button className="link-button" onClick={() => setByDeadline(!byDeadline)}>
+                      DEADLINE {byDeadline ? '↑' : '↕'}
+                    </button>
+                  </th>
                   <th>DATE ADDED</th>
                   <th aria-label="Actions" />
                 </tr>
@@ -427,7 +471,9 @@ function App() {
                           {application.company[0]}
                         </div>
                         <div className="company-copy">
-                          <strong>{application.company}</strong>
+                          <strong>{application.source_url ?
+                            <a target="_blank" rel="noreferrer" href={application.source_url}>{application.company} ↗</a>
+                            : application.company}</strong>
                           <span>{application.role}</span>
                         </div>
                       </div>
@@ -456,10 +502,23 @@ function App() {
                     </td>
 
                     <td className="date-cell">
+                      {application.deadline
+                        ? <time dateTime={application.deadline} title={formatDate(application.deadline)}
+                            className={daysLeft(application.deadline) <= 7 ? 'urgent' : ''}>
+                            {deadlineLabel(application.deadline)}
+                          </time> : '—'}
+                    </td>
+                    <td className="date-cell">
                       {formatDate(application.date_added)}
                     </td>
 
                     <td className="actions-cell">
+                      <button className="link-button" aria-label={'Edit ' + application.company} onClick={() => {
+                        setEditing(application.id)
+                        setForm({ company: application.company, role: application.role, location: application.location,
+                          status: application.status, source_url: application.source_url || '', deadline: application.deadline || '' })
+                        setShowForm(true)
+                      }}>Edit</button>
                       <button
                         className="icon-button"
                         aria-label={`Delete ${application.company}`}
@@ -473,7 +532,7 @@ function App() {
 
                 {!loading && filteredApplications.length === 0 && (
                   <tr>
-                    <td className="empty-state" colSpan={5}>
+                    <td className="empty-state" colSpan={6}>
                       {connection === 'offline'
                         ? 'Applications could not be loaded.'
                         : applications.length === 0
@@ -506,8 +565,8 @@ function App() {
       {showForm && (
         <div
           className="modal-backdrop"
-          onClick={closeForm}
-          onKeyDown={(event) => event.key === 'Escape' && closeForm()}
+          onClick={() => { if (!saving) closeForm() }}
+          onKeyDown={(event) => event.key === 'Escape' && !saving && closeForm()}
         >
           <form
             className="modal"
@@ -517,7 +576,7 @@ function App() {
             onClick={(event) => event.stopPropagation()}
             onSubmit={(event) => void submitForm(event)}
           >
-            <h2 id="add-title">Add application</h2>
+            <h2 id="add-title">{editing === null ? 'Track a job' : 'Edit application'}</h2>
 
             <label>
               Company
@@ -555,10 +614,26 @@ function App() {
               />
             </label>
 
+            <label>Stage
+              <select value={form.status}
+                onChange={e => setForm({ ...form, status: e.target.value as ApplicationStatus })}>
+                {STATUSES.map(s => <option key={s}>{s}</option>)}
+              </select>
+            </label>
+            <label>Deadline (optional)
+              <input type="date" value={form.deadline}
+                onChange={e => setForm({ ...form, deadline: e.target.value })} />
+            </label>
+            <label>Job posting (optional)
+              <input type="url" maxLength={2048} placeholder="https://" value={form.source_url}
+                onChange={e => setForm({ ...form, source_url: e.target.value })} />
+            </label>
+            {formError && <div className="api-error" role="alert">{formError}</div>}
             <div className="modal-actions">
               <button
                 type="button"
                 className="secondary-button"
+                disabled={saving}
                 onClick={closeForm}
               >
                 Cancel
@@ -568,7 +643,7 @@ function App() {
                 className="primary-button"
                 disabled={saving}
               >
-                {saving ? 'Saving...' : 'Add application'}
+                {saving ? 'Saving…' : 'Save job'}
               </button>
             </div>
           </form>

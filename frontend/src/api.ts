@@ -3,10 +3,12 @@ const API_URL =
   import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
 
 export const STATUSES = [
+  "Interested",
   "Applied",
   "Interview",
   "Offer",
   "Rejected",
+  "Withdrawn",
 ] as const;
 
 export type ApplicationStatus = (typeof STATUSES)[number];
@@ -18,6 +20,8 @@ export type Application = {
   status: ApplicationStatus;
   location: string;
   date_added: string;
+  deadline: string | null;
+  source_url: string | null;
 };
 
 export type CreateApplicationData = {
@@ -25,6 +29,8 @@ export type CreateApplicationData = {
   role: string;
   status?: ApplicationStatus;
   location?: string;
+  deadline?: string | null;
+  source_url?: string | null;
 };
 
 
@@ -44,9 +50,15 @@ async function request<T>(
   });
 
   if (!response.ok) {
-    throw new Error(`API request failed: ${response.status}`);
+    const detail = (await response.json().catch(() => ({}))).detail;
+    if (response.status === 401 && token) {
+      logoutUser();
+      window.dispatchEvent(new Event("applyflow:expired"));
+    }
+    throw new Error(typeof detail === "string" ? detail : "Check the fields and try again.");
   }
 
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
@@ -78,28 +90,42 @@ export function updateApplicationStatus(
 }
 
 
-export async function deleteApplication(
-  id: number,
-): Promise<void> {
-  const token = sessionStorage.getItem("applyflow_token");
-
-  const response = await fetch(
-    `${API_URL}/api/applications/${id}`,
-    {
-      method: "DELETE",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-    },
-  );
-
-  if (!response.ok) {
-    throw new Error(
-      `Could not delete the application: ${response.status}`,
-    );
-  }
+export function deleteApplication(id: number) {
+  return request<void>(`/api/applications/${id}`, { method: "DELETE" });
 }
 
+export function editApplication(id: number, data: CreateApplicationData) {
+  return request<Application>(`/api/applications/${id}`, {
+    method: "PATCH", body: JSON.stringify(data),
+  });
+}
+
+function post<T>(path: string, data: unknown) {
+  return request<T>(path, { method: "POST", body: JSON.stringify(data) });
+}
+
+export type Job = Pick<Application, "company" | "role" | "location" | "source_url"> & {
+  provider: string;
+  description: string;
+};
+
+export function searchJobs(query: string, location: string, provider: string) {
+  return post<{ jobs: Job[]; warnings: string[] }>("/api/jobs/search", {query, location, provider});
+}
+
+export type Ranking = { method: string; matches: { score: number; terms: string[] }[] };
+
+export function matchJobs(profile: string, jobs: string[]) {
+  return post<Ranking>("/api/jobs/match", { profile, jobs });
+}
+
+export function importTracker(data: unknown) {
+  return post<{ added: number; skipped: number }>("/api/applications/import", data);
+}
+
+export function agentSession() {
+  return post<AuthResponse>("/api/agent/session", {});
+}
 
 export type AuthResponse = {
   access_token: string;

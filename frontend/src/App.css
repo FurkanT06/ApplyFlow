@@ -362,3 +362,47 @@ tbody tr:hover { background: #fcfbff; }
   .api-message, .api-error { padding: 12px 15px; }
   .panel-footer, .page-footer { font-size: 9px; }
 }
+
+/* Job discovery and tracker exchange */
+.workspace-panel {
+  background: white;
+  border-radius: 14px;
+  border: 1px solid #e8e9f0;
+  margin-bottom: 14px;
+  color: #393951;
+  font-size: 13px;
+}
+.workspace-panel > summary { padding: 18px 24px; font-weight: 700; }
+.workspace-panel summary { cursor: pointer; }
+.workspace-panel p { line-height: 1.6; color: #616479; font-size: 12px; margin: 6px 0; }
+.workspace-panel a, .company-copy a, .link-button, .workspace-panel .fit { color: #5843bd; }
+.workspace-content { display: grid; padding: 0 24px 20px; gap: 14px; }
+.workspace-panel label { display: grid; gap: 6px; font-size: 12px; font-weight: 600; min-width: 0; }
+.workspace-panel :is(input, select, textarea), .modal select {
+  border: 1px solid #dcddeb; border-radius: 8px; background: #fff;
+  padding: 10px; font: inherit; font-weight: 400; color: #35364b; width: 100%; min-width: 0;
+}
+.workspace-panel textarea { resize: vertical; min-height: 60px; }
+.job-fields, .paste-row { display: grid; grid-template-columns: 2fr 1.4fr 1fr auto; gap: 10px; align-items: end; }
+.paste-row { grid-template-columns: 1fr auto; }
+.tool-row, .job-result { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+.job-result { border-top: 1px solid #eeedf4; padding-top: 14px; align-items: start; justify-content: space-between; }
+.job-result > div { flex: 1 1 260px; overflow-wrap: anywhere; }
+.job-result details p { white-space: pre-wrap; max-height: 210px; overflow: auto; }
+.workspace-content [role=status]:empty { display: none; }
+.workspace-panel button:disabled { opacity: .55; cursor: default; }
+.modal { max-height: 92dvh; overflow-y: auto; }
+.status-interested { background-color: #f1edff; color: #6751bf; }
+.status-withdrawn { background-color: #eeeef1; color: #64647b; }
+.urgent { color: #a2470b; font-weight: 650; }
+.link-button { border: 0; background: none; cursor: pointer; font: inherit; padding: 4px; }
+.mobile-logout { display: none; }
+.toolbar { flex-wrap: wrap; }
+@media (max-width: 950px) {
+  .job-fields, .paste-row { grid-template-columns: 1fr; }
+  .workspace-content { padding: 0 15px 15px; }
+  .workspace-panel > summary { padding: 15px; }
+}
+@media (max-width: 700px) {
+  .mobile-logout { display: inline-block; }
+}

@@ -26,3 +26,6 @@ build/
 # Operating system and editor files
 .DS_Store
 .vscode/
+
+# Private tracker exports
+applyflow-tracker*.json

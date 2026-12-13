@@ -23,16 +23,17 @@ JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
 
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, *, tracker_only: bool = False) -> str:
     if not JWT_SECRET_KEY:
         raise RuntimeError("JWT_SECRET_KEY is not configured")
 
     expires = datetime.now(timezone.utc) + timedelta(
-        minutes=ACCESS_TOKEN_EXPIRE_MINUTES
+        minutes=30 if tracker_only else ACCESS_TOKEN_EXPIRE_MINUTES
     )
 
     payload = {
         "sub": str(user_id),
+        "scope": "tracker" if tracker_only else "dashboard",
         "exp": expires,
         "iat": datetime.now(timezone.utc),
     }
